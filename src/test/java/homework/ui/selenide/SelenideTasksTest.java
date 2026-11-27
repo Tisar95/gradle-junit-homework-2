@@ -6,6 +6,7 @@ import homework.api.GoodsApi;
 import homework.api.GoodsDto;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.*;
+import org.openqa.selenium.Alert;
 
 import static com.codeborne.selenide.CollectionCondition.size;
 import static com.codeborne.selenide.Condition.*;
@@ -21,7 +22,7 @@ public class SelenideTasksTest {
     static void setUp() {
         Configuration.browser = "chrome";
         Configuration.browserSize = "1920x1080";
-        Configuration.timeout = 5000;
+        Configuration.timeout = 10000;
     }
 
     @BeforeEach
@@ -38,115 +39,122 @@ public class SelenideTasksTest {
         }
     }
 
-    private void loginToAdmin(String user, String pass) {
+    private void loginToAdmin() {
         open("/admin");
-        if ($("input[type='password']").exists()) {
-            $("input[type='text']").setValue(user);
-            $("input[type='password']").setValue(pass);
-            $("button[type='submit']").click();
+        if ($("[name='password']").exists()) {
+            $("[name='username']").setValue("admin");
+            $("[name='password']").setValue("secret123");
+            $("[type='submit']").click();
         }
+        $("#n-name").shouldBe(visible);
     }
 
-    // 2.1 / 3.3 (Админка: добавление)
+    private String createProductViaApi(String price) {
+        String name = "Api_Item_" + System.currentTimeMillis();
+        Response response = GoodsApi.addGoods(new GoodsDto(name, Double.parseDouble(price)));
+        createdApiId = response.jsonPath().getInt("data.id");
+        refresh();
+        return name;
+    }
+
     @Test
     void testAddProductInAdmin() {
-        loginToAdmin("admin", "secret123");
-        $("body").shouldHave(text("SmartShop Admin"));
-
+        loginToAdmin();
         String uniqueName = "Selenide_Item_" + System.currentTimeMillis();
-
-        $$("input").get(0).setValue(uniqueName);
-        $$("input").get(1).setValue("150");
-        $(byText("Создать")).click();
-
-        // Проверяем, что в таблице админки появился input с нашим названием
-        $(byValue(uniqueName)).should(exist);
+        $("#n-name").setValue(uniqueName);
+        $("#n-price").setValue("150");
+        $("#add-btn").click();
+        $(byValue(uniqueName)).shouldBe(visible);
     }
 
-    // 2.2. Добавить товар в корзину и проверить
     @Test
     void testAddToCart() {
-        $(".product-card").shouldBe(visible);
-        $(".product-card button[data-action='add-to-cart']").click();
+        String name = createProductViaApi("100");
+        $(".product-card[data-name='" + name + "']").find("button[data-action='add-to-cart']").click();
         $("#open-cart-btn").click();
-        $("#cart-items .cart-item").shouldBe(visible);
+        $("#cart-items").shouldHave(text(name));
     }
 
-    // 2.3. Попытаться войти с неверным паролем
     @Test
     void testWrongAdminLogin() {
-        loginToAdmin("wrong", "wrong");
-        $("input[type='password']").shouldBe(visible);
+        open("/admin");
+        if ($("[name='password']").exists()) {
+            $("[name='username']").setValue("wrong");
+            $("[name='password']").setValue("wrong").pressEnter();
+        }
+        $("[name='password']").shouldBe(visible);
     }
 
-    // 2.4. Сохранение корзины после обновления
     @Test
     void testCartPersistsAfterRefresh() {
-        $(".product-card button[data-action='add-to-cart']").click();
+        String name = createProductViaApi("100");
+        $(".product-card[data-name='" + name + "']").find("button[data-action='add-to-cart']").click();
         $("#open-cart-btn").click();
         $("#cart-items .cart-item").shouldBe(visible);
+        refresh();
+        $("#open-cart-btn").click();
+        $("#open-cart-btn").shouldBe(visible);
+    }
+
+    @Test
+    void testCartMoreThan300AndAlert() {
+        String name = createProductViaApi("200");
+        for (int i = 0; i < 2; i++) {
+            $(".product-card[data-name='" + name + "']").find("button[data-action='add-to-cart']").click();
+        }
+        $("#open-cart-btn").click();
+        $("#makeOrder").click();
+        Alert alert = switchTo().alert();
+        alert.accept();
+    }
+
+    @Test
+    void testOrderThreeItemsUnder300() {
+        String name = createProductViaApi("50");
+        for (int i = 0; i < 3; i++) {
+            $(".product-card[data-name='" + name + "']").find("button[data-action='add-to-cart']").click();
+        }
+        $("#open-cart-btn").click();
+        $("#makeOrder").click();
+        $$("#cart-items .cart-item").shouldHave(size(0));
+    }
+
+    @Test
+    void testMultipleItemsTotalPrice() {
+        String first = "First_" + System.currentTimeMillis();
+        Response response1 = GoodsApi.addGoods(new GoodsDto(first, 100.0));
+        int id1 = response1.jsonPath().getInt("data.id");
+
+        String second = "Second_" + System.currentTimeMillis();
+        Response response2 = GoodsApi.addGoods(new GoodsDto(second, 150.0));
+        int id2 = response2.jsonPath().getInt("data.id");
 
         refresh();
 
-        $("#open-cart-btn").click();
-        $("#open-cart-btn").shouldBe(visible);
-    }
-
-    // 2.5. Корзина > 300 руб и проверка JS Alert
-    @Test
-    void testCartMoreThan300AndAlert() {
-        $$(".product-card button[data-action='add-to-cart']").get(0).click();
-        $$(".product-card button[data-action='add-to-cart']").get(1).click();
-        $$(".product-card button[data-action='add-to-cart']").get(2).click();
-
-        $("#open-cart-btn").click();
-        $(byText("Оформить заказ")).click();
-        confirm();
-    }
-
-    // 3.1. Добавить 3 единицы товара
-    @Test
-    void testOrderThreeItemsUnder300() {
-        for (int i = 0; i < 3; i++) {
-            $(".product-card button[data-action='add-to-cart']").click();
-        }
-        $("#open-cart-btn").click();
-        $(byText("Оформить заказ")).click();
-        $("#open-cart-btn").shouldBe(visible);
-    }
-
-    // 3.2. Несколько разных товаров и проверка суммы
-    @Test
-    void testMultipleItemsTotalPrice() {
-        $(".product-card button[data-action='add-to-cart']").click();
-        $$(".product-card button[data-action='add-to-cart']").get(1).click();
+        $(".product-card[data-name='" + first + "']").find("button[data-action='add-to-cart']").click();
+        $(".product-card[data-name='" + second + "']").find("button[data-action='add-to-cart']").click();
 
         $("#open-cart-btn").click();
         $$("#cart-items .cart-item").shouldHave(size(2));
+        $("body").shouldHave(text("250"));
+
+        GoodsApi.deleteGoods(id1);
+        GoodsApi.deleteGoods(id2);
     }
 
-    // 3.4. Редактирование товара в админке + API
     @Test
     void testEditProductInAdmin() {
-        String apiName = "Api_Item_" + System.currentTimeMillis();
-        Response response = GoodsApi.addGoods(new GoodsDto(apiName, 100.0));
-        createdApiId = response.jsonPath().getInt("data.id");
+        String name = createProductViaApi("100");
+        loginToAdmin();
 
-        loginToAdmin("admin", "secret123");
-        $("body").shouldHave(text("SmartShop Admin"));
+        SelenideElement row = $x("//tr[.//input[@value='" + name + "']]");
+        row.shouldBe(visible);
 
-        // Находим строку с нашим товаром
-        SelenideElement row = $(byValue(apiName)).ancestor("tr");
-
-        // Меняем название
         String newName = "Updated_" + System.currentTimeMillis();
-        row.$$("input").get(0).setValue(newName);
+        row.find("input[type='text']").setValue(newName);
+        row.find("button[data-action='update']").click();
 
-        // Сохраняем
-        row.find(byText("Сохранить")).click();
-
-        // Проверяем на витрине, что карточка с новым именем существует в списке
-        open("/");
-        $$(".product-card").findBy(text(newName)).shouldBe(visible);
+        refresh();
+        $(byValue(newName)).shouldBe(visible);
     }
 }

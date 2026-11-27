@@ -33,6 +33,15 @@ tasks.register('apiTests', Test) {
 
 // Задача для запуска UI тестов
 tasks.register('uiTests', Test) {
-    useJUnitPlatform { includeTags 'ui' }
-    testLogging { showStandardStreams = true }
+    group = 'verification'
+    description = 'Запускает только UI-тесты'
+    useJUnitPlatform {
+        includeTags 'ui'
+    }
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+
+    testLogging {
+        showStandardStreams = true
+    }
 }
